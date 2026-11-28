@@ -45,7 +45,7 @@ LeGooEditor::LeGooEditor (LeGooProcessor& p)
         c->setFixedAspectRatio ((double) designW / (double) designH);
     setSize (designW * 78 / 100, designH * 78 / 100);
 
-    startTimerHz (60);
+    startTimerHz (30);   // the page interpolates between updates, so 30 Hz is plenty
 }
 
 LeGooEditor::~LeGooEditor()
@@ -86,9 +86,10 @@ void LeGooEditor::timerCallback()
     for (int i = 0; i < N; ++i)
         latest[(size_t) i] = proc.scope[(size_t) ((w + i) % N)].load (std::memory_order_relaxed);
 
+    auto r3 = [] (float v) { return (double) std::round (v * 1000.0f) / 1000.0; };   // short numbers = small messages
     juce::Array<juce::var> wave;
-    for (int i = 0; i < 128; ++i)
-        wave.add (latest[(size_t) (N - 512 + i * 4)]);
+    for (int i = 0; i < 96; ++i)
+        wave.add (r3 (latest[(size_t) (N - 480 + i * 5)]));
 
     std::fill (fftData.begin(), fftData.end(), 0.0f);
     std::copy (latest.begin(), latest.end(), fftData.begin());
@@ -99,8 +100,9 @@ void LeGooEditor::timerCallback()
     juce::Array<juce::var> spec;
     for (int b = 0; b < (int) bands.size(); ++b)
     {
-        const double f0 = 30.0 * std::pow (16000.0 / 30.0, b / 40.0);
-        const double f1 = 30.0 * std::pow (16000.0 / 30.0, (b + 1) / 40.0);
+        const double nb = (double) bands.size();
+        const double f0 = 30.0 * std::pow (16000.0 / 30.0, b / nb);
+        const double f1 = 30.0 * std::pow (16000.0 / 30.0, (b + 1) / nb);
         const int i0 = juce::jlimit (1, N / 2 - 1, (int) (f0 / sr * N));
         const int i1 = juce::jlimit (i0 + 1, N / 2, (int) (f1 / sr * N));
         float m = 0.0f;
@@ -108,7 +110,7 @@ void LeGooEditor::timerCallback()
         const float db = juce::Decibels::gainToDecibels (m / (N * 0.25f), -90.0f);
         const float v = juce::jlimit (0.0f, 1.0f, (db + 80.0f) / 80.0f);
         bands[(size_t) b] = juce::jmax (v, bands[(size_t) b] * 0.85f);
-        spec.add (bands[(size_t) b]);
+        spec.add (r3 (bands[(size_t) b]));
     }
 
     // host position, extrapolated to "now" and pulled back by one block so the bounce lines up with what you hear

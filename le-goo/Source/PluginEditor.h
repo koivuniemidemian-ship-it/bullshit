@@ -28,7 +28,7 @@ private:
     juce::dsp::FFT fft { 11 };
     juce::dsp::WindowingFunction<float> window { 2048, juce::dsp::WindowingFunction<float>::hann };
     std::array<float, 4096> fftData {};
-    std::array<float, 40> bands {};
+    std::array<float, 32> bands {};
     bool gestureOpen = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LeGooEditor)
