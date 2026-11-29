@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include <cstring>
+#include <optional>
 
 namespace
 {
@@ -9,7 +11,15 @@ namespace
 
 juce::WebBrowserComponent::Options LeGooEditor::makeOptions()
 {
-    return juce::WebBrowserComponent::Options{}
+    auto base = juce::WebBrowserComponent::Options{};
+   #if JUCE_WINDOWS
+    // Windows: use Edge WebView2, with its cache in a folder we can always write to
+    base = base.withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
+               .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2{}
+                   .withUserDataFolder (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                            .getChildFile ("LeGooWebView2")));
+   #endif
+    return base
         .withNativeIntegrationEnabled()
         .withKeepPageLoadedWhenBrowserIsHidden()
         .withResourceProvider ([this] (const juce::String& url) { return getResource (url); })

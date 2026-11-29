@@ -1,0 +1,91 @@
+name: Build Le Goo for Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "le-goo/**"
+      - ".github/workflows/le-goo-windows.yml"
+  pull_request:
+    paths:
+      - "le-goo/**"
+      - ".github/workflows/le-goo-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: le-goo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: le-goo/JUCE
+          key: le-goo-juce-8.0.4-win
+
+      - name: Get JUCE 8
+        run: |
+          if [ ! -f JUCE/CMakeLists.txt ]; then
+            rm -rf JUCE
+            git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE \
+              || git clone --depth 1 https://github.com/juce-framework/JUCE.git JUCE
+          fi
+
+      - name: Get the WebView2 SDK (Edge web view for the interface)
+        shell: pwsh
+        run: |
+          Register-PackageSource -ProviderName NuGet -Name nugetRepository -Location https://www.nuget.org/api/v2 -Force -ErrorAction SilentlyContinue | Out-Null
+          Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.1901.177 -Source nugetRepository -Force | Out-Null
+          Get-ChildItem "$env:USERPROFILE\AppData\Local\PackageManagement\NuGet\Packages" | Select-Object Name
+
+      - name: Build the VST3 (x64)
+        run: |
+          set -o pipefail
+          cmake -S . -B build -A x64 2>&1 | tee build.log
+          cmake --build build --config Release --parallel 2>&1 | tee -a build.log
+          test -d "build/LeGoo_artefacts/Release/VST3/Le Goo.vst3"
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          [ -f build.log ] || exit 0
+          grep -n -E "error C|error LNK|error MSB|CMake Error|fatal error" build.log | head -8 | while IFS= read -r line; do echo "::error title=Le Goo Windows error::${line}"; done || true
+          grep -v -E "warning C|warning MSB|^ *[0-9]+>.*warning" build.log | tail -n 45 > tail.txt || true
+          for part in 1 2 3; do
+            body=$(sed -n "$(( (part-1)*15 + 1 )),$(( part*15 ))p" tail.txt | tr -d '\r' | cut -c1-240 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            [ -n "$body" ] && echo "::error title=Le Goo Windows log ${part}::${body}"
+          done
+          true
+
+      - name: Make "Le Goo Setup.exe"
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc packaging\windows\LeGoo.iss
+          if (-not (Test-Path "dist\Le Goo Setup.exe")) { throw "installer was not created" }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Le-Goo-Windows-Installer
+          path: le-goo/dist/Le Goo Setup.exe
+
+      - name: Upload plain VST3 (copy into C:\Program Files\Common Files\VST3 yourself)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Le-Goo-Windows-VST3
+          path: le-goo/build/LeGoo_artefacts/Release/VST3/
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: le-goo-windows-build-log
+          path: le-goo/build.log
