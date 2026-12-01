@@ -1,0 +1,5 @@
+/JUCE
+/build/
+/dist/
+build.log
+.DS_Store
