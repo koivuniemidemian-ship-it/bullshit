@@ -13,7 +13,13 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # GitHub's Apple Silicon runners are often short on capacity, so also try an Intel Mac.
+    # Both produce the same universal (arm64 + x86_64) installer; whichever finishes publishes it.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
       run:
@@ -25,7 +31,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: offset-808/JUCE
-          key: offset808-juce-8.0.4
+          key: offset808-juce-8.0.4-${{ matrix.os }}
 
       - name: Get JUCE 8
         run: |
@@ -65,15 +71,19 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OFFSET-808-Installer
+          name: OFFSET-808-Installer-${{ matrix.os }}
           path: offset-808/dist/OFFSET-808-Installer.pkg
 
       - name: Publish to the offset-808-latest release (fixed download link)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete offset-808-latest --yes --cleanup-tag || true
-          gh release create offset-808-latest dist/OFFSET-808-Installer.pkg \
-            --target "$GITHUB_SHA" --latest=false \
-            --title "OFFSET 808 (latest build)" \
-            --notes "Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Double-click the .pkg to install the VST3 + AU. It is not notarized, so the first time macOS blocks it: System Settings > Privacy & Security > Open Anyway."
+          NOTES="Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Double-click the .pkg to install the VST3 + AU. It is not notarized, so the first time macOS blocks it: System Settings > Privacy & Security > Open Anyway."
+          if gh release view offset-808-latest >/dev/null 2>&1; then
+            gh release upload offset-808-latest dist/OFFSET-808-Installer.pkg --clobber
+            gh release edit offset-808-latest --notes "$NOTES"
+          else
+            gh release create offset-808-latest dist/OFFSET-808-Installer.pkg \
+              --target "$GITHUB_SHA" --latest=false --title "OFFSET 808 (latest build)" --notes "$NOTES" \
+              || gh release upload offset-808-latest dist/OFFSET-808-Installer.pkg --clobber
+          fi
