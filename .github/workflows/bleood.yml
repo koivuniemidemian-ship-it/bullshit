@@ -2,7 +2,7 @@ name: Build How Bleood Stole Xmas installer
 
 on:
   push:
-    branches: [main]
+    branches: [main, how-bleood-stole-xmas]
     paths:
       - "bleood/**"
       - ".github/workflows/bleood.yml"
@@ -47,6 +47,36 @@ jobs:
             [ -n "$body" ] && echo "::error title=Bleood log ${part}::${body}"
           done
           true
+
+      - name: Validate the Audio Unit (loads it and runs audio through it)
+        continue-on-error: true
+        run: |
+          AU="$(find build -type d -name 'How Bleood Stole Xmas.component' -path '*AU*' | head -1)"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$AU" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+          sleep 3
+          if auval -v aufx Blxm Bhga > auval.log 2>&1; then
+            echo "::notice title=auval::AU validation passed"
+          else
+            echo "::warning title=auval::$(tail -n 8 auval.log | tr '\n' ' ')"
+          fi
+
+      - name: Publish to the bleood-latest release (fixed download link)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "How Bleood Stole Xmas Installer.pkg" How-Bleood-Stole-Xmas-Installer.pkg
+          NOTES="Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Double-click the .pkg to install the VST3 + AU. It is not notarized, so the first time macOS blocks it: System Settings > Privacy & Security > Open Anyway."
+          if gh release view bleood-latest >/dev/null 2>&1; then
+            gh release upload bleood-latest How-Bleood-Stole-Xmas-Installer.pkg --clobber
+            gh release edit bleood-latest --notes "$NOTES"
+          else
+            gh release create bleood-latest How-Bleood-Stole-Xmas-Installer.pkg \
+              --target "$GITHUB_SHA" --latest=false --title "How Bleood Stole Xmas (latest build)" --notes "$NOTES" \
+              || gh release upload bleood-latest How-Bleood-Stole-Xmas-Installer.pkg --clobber
+          fi
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
