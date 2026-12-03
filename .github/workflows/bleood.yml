@@ -1,0 +1,66 @@
+name: Build How Bleood Stole Xmas installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bleood/**"
+      - ".github/workflows/bleood.yml"
+    tags: ["bleood-v*"]
+  pull_request:
+    paths:
+      - "bleood/**"
+      - ".github/workflows/bleood.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: bleood
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: bleood/JUCE
+          key: bleood-juce-8.0.4
+
+      - name: Build VST3 + AU and make the .pkg
+        run: bash "Build Bleood Installer.command" < /dev/null
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -n -E "error:|error [A-Z]|CMake Error|fatal:" build.log | head -8 | while IFS= read -r line; do echo "::error title=Bleood error::${line}"; done || true
+          grep -v -E "warning:|note:|In file included|^ *[0-9]* *\||^ +[~^(]|^ *\^|Wnontrivial|generated\.$|Building C|Building CXX" build.log | tail -n 60 > tail.txt || true
+          for part in 1 2 3 4; do
+            body=$(sed -n "$(( (part-1)*15 + 1 )),$(( part*15 ))p" tail.txt | tr -d '\r' | cut -c1-240 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            [ -n "$body" ] && echo "::error title=Bleood log ${part}::${body}"
+          done
+          true
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: How-Bleood-Stole-Xmas-Installer
+          path: bleood/How Bleood Stole Xmas Installer.pkg
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bleood-build-log
+          path: bleood/build.log
+
+      - name: Attach to release (bleood-v* tags only)
+        if: startsWith(github.ref, 'refs/tags/bleood-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bleood/How Bleood Stole Xmas Installer.pkg
