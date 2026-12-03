@@ -18,7 +18,9 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # GitHub's Apple Silicon runners are often short on capacity, so build on an Intel Mac.
+    # Xcode still produces a universal (Apple Silicon + Intel) plugin and installer.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     defaults:
       run:
