@@ -1,0 +1,98 @@
+name: Build How Bleood Stole Xmas installer
+
+on:
+  push:
+    branches: [main, how-bleood-stole-xmas]
+    paths:
+      - "bleood/**"
+      - ".github/workflows/bleood.yml"
+    tags: ["bleood-v*"]
+  pull_request:
+    paths:
+      - "bleood/**"
+      - ".github/workflows/bleood.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    # GitHub's Apple Silicon runners are often short on capacity, so build on an Intel Mac.
+    # Xcode still produces a universal (Apple Silicon + Intel) plugin and installer.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: bleood
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: bleood/JUCE
+          key: bleood-juce-8.0.4
+
+      - name: Build VST3 + AU and make the .pkg
+        run: bash "Build Bleood Installer.command" < /dev/null
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -n -E "error:|error [A-Z]|CMake Error|fatal:" build.log | head -8 | while IFS= read -r line; do echo "::error title=Bleood error::${line}"; done || true
+          grep -v -E "warning:|note:|In file included|^ *[0-9]* *\||^ +[~^(]|^ *\^|Wnontrivial|generated\.$|Building C|Building CXX" build.log | tail -n 60 > tail.txt || true
+          for part in 1 2 3 4; do
+            body=$(sed -n "$(( (part-1)*15 + 1 )),$(( part*15 ))p" tail.txt | tr -d '\r' | cut -c1-240 | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+            [ -n "$body" ] && echo "::error title=Bleood log ${part}::${body}"
+          done
+          true
+
+      - name: Validate the Audio Unit (loads it and runs audio through it)
+        continue-on-error: true
+        run: |
+          AU="$(find build -type d -name 'How Bleood Stole Xmas.component' -path '*AU*' | head -1)"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$AU" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+          sleep 3
+          if auval -v aufx Blxm Bhga > auval.log 2>&1; then
+            echo "::notice title=auval::AU validation passed"
+          else
+            echo "::warning title=auval::$(tail -n 8 auval.log | tr '\n' ' ')"
+          fi
+
+      - name: Publish to the bleood-latest release (fixed download link)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "How Bleood Stole Xmas Installer.pkg" How-Bleood-Stole-Xmas-Installer.pkg
+          NOTES="Built from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Double-click the .pkg to install the VST3 + AU. It is not notarized, so the first time macOS blocks it: System Settings > Privacy & Security > Open Anyway."
+          if gh release view bleood-latest >/dev/null 2>&1; then
+            gh release upload bleood-latest How-Bleood-Stole-Xmas-Installer.pkg --clobber
+            gh release edit bleood-latest --notes "$NOTES"
+          else
+            gh release create bleood-latest How-Bleood-Stole-Xmas-Installer.pkg \
+              --target "$GITHUB_SHA" --latest=false --title "How Bleood Stole Xmas (latest build)" --notes "$NOTES" \
+              || gh release upload bleood-latest How-Bleood-Stole-Xmas-Installer.pkg --clobber
+          fi
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: How-Bleood-Stole-Xmas-Installer
+          path: bleood/How Bleood Stole Xmas Installer.pkg
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bleood-build-log
+          path: bleood/build.log
+
+      - name: Attach to release (bleood-v* tags only)
+        if: startsWith(github.ref, 'refs/tags/bleood-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bleood/How Bleood Stole Xmas Installer.pkg
